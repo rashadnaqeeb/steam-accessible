@@ -26,16 +26,30 @@ client_pid() {
   done
 }
 
+# succeeds if the focus guard is mapped into process $1, or if this build has no guard to load.
+# A Steam that relaunches itself goes back through Launch Services, which starts it with Steam.app's
+# own environment and so without the guard, while keeping the flags.
+guarded() {
+  [ -f "$GUARD" ] || return 0
+  lsof -a -p "$1" -Fn 2>/dev/null | grep -q '/focus-guard\.dylib$'
+}
+
 # succeeds only if the running client has both flags (and not -silent, which forces the desktop UI)
+# and has the focus guard loaded
 accessible_pid() {
   pid=$(client_pid)
   [ -n "$pid" ] || return 1
   args=$(ps -o args= -p "$pid")
   case "$args" in *" -silent"*) return 1 ;; esac
   case "$args" in
-    *" -cef-force-accessibility"*" -gamepadui"*|*" -gamepadui"*" -cef-force-accessibility"*) echo "$pid"; return 0 ;;
+    *" -cef-force-accessibility"*" -gamepadui"*|*" -gamepadui"*" -cef-force-accessibility"*) ;;
+    *) return 1 ;;
   esac
-  return 1
+  if ! guarded "$pid"; then
+    log "Steam (pid $pid) is running without the focus guard"
+    return 1
+  fi
+  echo "$pid"
 }
 
 # quit a Steam that is running without the flags (e.g. Steam.app opened directly)
@@ -68,6 +82,27 @@ open -a "Steam Accessible" "\1"|' "$f" && log "patched shortcut: $f"
   done
 }
 
+# Steam installs an update it finds at startup, quits, and relaunches itself through Launch Services
+# without the guard (2026-12-18: client 1342 installed an update and was replaced by 2613 seven
+# seconds after launch). Nothing announces the relaunch, so for two minutes after a launch watch
+# the client, and restart it once with the guard if one runs without it.
+watch_for_relaunch() {
+  i=0
+  while [ $i -lt 60 ]; do
+    sleep 2; i=$((i+1))
+    pid=$(client_pid)
+    [ -n "$pid" ] || continue
+    guarded "$pid" && continue
+    sleep 1   # a client caught between exec and dyld loading its libraries
+    [ "$(client_pid)" = "$pid" ] || continue
+    guarded "$pid" && continue
+    log "Steam relaunched itself (pid $pid, likely after an update) without the focus guard; restarting it"
+    stop_client
+    RELAUNCH=1 launch_client
+    return 0
+  done
+}
+
 # launch Steam with the flags and wait until the real client has checked in with Launch Services
 launch_client() {
   log "launching Steam $FLAGS"
@@ -89,6 +124,9 @@ launch_client() {
     if [ -n "$(client_pid)" ] && lsappinfo find bundleid=com.valvesoftware.steam 2>/dev/null | grep -q ASN; then
       sleep 3
       reclaim_url_scheme_later
+      if [ -f "$GUARD" ] && [ -z "${RELAUNCH:-}" ]; then
+        ( watch_for_relaunch ) >/dev/null 2>&1 </dev/null &
+      fi
       return 0
     fi
     sleep 0.5; i=$((i+1))

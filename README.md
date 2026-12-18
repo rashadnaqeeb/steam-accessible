@@ -20,7 +20,7 @@ Steam Accessible starts Steam with two settings:
 
 If Steam is already running without them, Steam Accessible restarts it with them.
 
-It also stops Steam from jumping to the front on its own, for example when a game starts or quits. Steam still comes to the front once when it starts, and whenever you switch to it yourself.
+It also stops Steam from jumping to the front on its own, for example when a game starts or quits. Steam still comes to the front once when it starts, and whenever you switch to it yourself. If Steam restarts itself, for example to install an update, Steam Accessible notices and restarts it once more so this keeps working.
 
 It also takes over `steam://` links, so game shortcuts and Steam links from your browser start Steam accessibly too.
 
